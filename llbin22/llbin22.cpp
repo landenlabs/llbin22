@@ -132,10 +132,11 @@ void showHelp(char* name) {
         "   -_y_encrypt                   ; Encrypt and rename file foo.ext to foo-e.b22 \n"
         "   -_y_decrypt                   ; Decrypt and rename file foo-e.b22 foo.ext \n"
         "\n"
+        "   -_y_hide  or -_y_hideFile        ; Hide (obfuscate) file names \n"
+        "   -_y_unhide or -_y_unhideFile     ; Reverse obfuscated file names \n"
         "   -_y_hideDir                   ; Hide (obfuscate) directory names \n"
         "   -_y_unhideDir                 ; Reverse obfuscated directory names \n"
-        "   -_y_hideFile                  ; Hide (obfuscate) file names \n"
-        "   -_y_unhideFile                ; Reverse obfuscated file names \n"
+        "      Use -_y_hide with -_y_encrypt, or -_y_unhide with -_y_decrypt, to do both \n"
         "\n"
         "   -_y_includeFile=<filePattern> ; Include files by regex match \n"
         "   -_y_excludeFile=<filePattern> ; Exclude files by regex match \n"
@@ -145,17 +146,37 @@ void showHelp(char* name) {
         "   -_y_norun \n"
         "\n"
         " Optional:\n"
-        // Not implemented yet.
-        //     "   -_y_key=<crypt_key>       ; Use with -_y_encrypt, -_y_decrypt \n"
-        "   -_y_ext=<extension>       ; Use with -_y_encrypt to set file extension \n"
+        "   -_y_key=<crypt_key>       ; Any text, for encrypt, decrypt, hide and unhide \n"
+        "                         ;  Decrypt and unhide need same key \n"
+        "                         ;  Wrong key is only detected if name is hidden \n"
+        "   -_y_ext=<extension>       ; Use with -_y_encrypt, -_y_decrypt to replace .b22 \n"
+        "                         ;  Decrypt needs same extension \n"
         "\n"
         " Example: \n"
         "   llbin22 -_y_inc=a*.png -_y_inc=*.jpg -_y_ex=foo.jpg -_y_key=123456 -_y_encrypt dir1/subdir dir2 \n"
         "   llbin22 -_y_inc=a*.aax -_y_inc=b*.aax -_y_ex=foo.* -_y_encrypt dir1/subdir dir2/subdir dir3/subdir \n"
+        "   llbin22 -_y_key='hello World' -_y_encrypt -_y_hide *.mp4 \n"
+        "   llbin22 -_y_key='hello World' -_y_decrypt -_y_unhide *.b22 \n"
+        "   llbin22 -_y_key=secret -_y_ext=.xyz -_y_encrypt dir1 \n"
+        "   llbin22 -_y_key=secret -_y_ext=.xyz -_y_decrypt dir1 \n"
         "   llbin22 -_y_inc=*b22 -_y_decryp dir1/subdir dir2/subdir dir3/subdir \n"
         "\n"
         "\n";
     std::cerr << Colors::colorize("\n_W_") << name << Colors::colorize(helpMsg);
+}
+
+//-------------------------------------------------------------------------------------------------
+// Normalize encrypted file extension, leading dot is optional. Return false if not usable.
+static bool setExtension(lstring& extension, const lstring& value) {
+    lstring ext = value;
+    if (! ext.empty() && ext[0] == '.')
+        ext.erase(0, 1);
+    // Must be a single extension, decrypt removes only the last one.
+    if (ext.empty() || ext.find_first_of("./\\:*?\"<>| ") != std::string::npos)
+        return false;
+    extension = ".";
+    extension += ext;
+    return true;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -171,7 +192,10 @@ int main(int argc, char* argv[]) {
 
     BinNone     doNothing;
 
-    Command*    commandPtr = &doNothing;
+    Command*    commandPtr = &doNothing;    // holds options, shared with actions after parsing
+    bool        doEncrypt = false, doDecrypt = false;
+    bool        doHideFile = false, doUnhideFile = false;
+    bool        doHideDir = false, doUnhideDir = false;
     StringList  fileDirList;
 
 
@@ -205,8 +229,12 @@ int main(int argc, char* argv[]) {
                         }
                         break;
                     case 'e':   // -excludeFile=<patFile>
-                        if (parser.validOption("extension", cmdName, false))  {
-                            commandPtr->extension = value;
+                        // Require "ext", shorter -e= and -ex= are excludeFile
+                        if (strlen(cmdName) >= 3 && parser.validOption("extension", cmdName, false))  {
+                            if (! setExtension(commandPtr->extension, value)) {
+                                std::cerr << "Invalid extension '" << value << "', use a single extension such as -ext=.b22\n";
+                                parser.optionErrCnt++;
+                            }
                         }  else  {
                             parser.validPattern(commandPtr->excludeFilePatList, value, "excludeFile", cmdName);
                         }
@@ -220,8 +248,12 @@ int main(int argc, char* argv[]) {
                     case 'I':   // -IncludeDir=<patPath>
                         parser.validPattern(commandPtr->includePathPatList, value, "includeDir", cmdName);
                         break;
-                    case 'k':   // decrypt key
+                    case 'k':   // encrypt/decrypt or hide/unhide key
                         if (parser.validOption("key", cmdName))  {
+                            if (value.empty()) {
+                                std::cerr << "Empty -key= not allowed\n";
+                                parser.optionErrCnt++;
+                            }
                             commandPtr->keyStr = value;
                         }
                         break;
@@ -236,21 +268,21 @@ int main(int argc, char* argv[]) {
                     switch (*cmdName) {
                     case 'd': //
                         if (parser.validOption("decrypt", cmdName)) {
-                            commandPtr = &decryptFile.share(*commandPtr);
+                            doDecrypt = true;
                         }
                         break;
                     case 'e': //
                         if (parser.validOption("encrypt", cmdName)) {
-                            commandPtr = &encryptFile.share(*commandPtr);
+                            doEncrypt = true;
                         }
                         break;
                     case 'h':
                         if (parser.validOption("help", cmdName, false)) {
                             showHelp(argv[0]);
-                        } else  if (parser.validOption("hidedir", cmdName, false)) {
-                            commandPtr = &hideDir.share(*commandPtr);
-                        } else  if (parser.validOption("hidefile", cmdName)) {
-                            commandPtr = &hideFile.share(*commandPtr);
+                        } else  if (parser.validOption("hidefile", cmdName, false)) {
+                            doHideFile = true;      // includes -hide
+                        } else  if (parser.validOption("hidedir", cmdName)) {
+                            doHideDir = true;
                         }
                         break;
                     case 'n':
@@ -259,10 +291,10 @@ int main(int argc, char* argv[]) {
                         }
                         break;
                     case 'u':
-                        if (parser.validOption("unhidedir", cmdName, false)) {
-                            commandPtr = &unhideDir.share(*commandPtr);
-                        } else  if (parser.validOption("unhidefile", cmdName)) {
-                            commandPtr = &unhideFile.share(*commandPtr);
+                        if (parser.validOption("unhidefile", cmdName, false)) {
+                            doUnhideFile = true;    // includes -unhide
+                        } else  if (parser.validOption("unhidedir", cmdName)) {
+                            doUnhideDir = true;
                         }
                         break;
                     case 'v':
@@ -282,27 +314,68 @@ int main(int argc, char* argv[]) {
             }
         }
         
-        if (commandPtr->begin(fileDirList)) {
+        if ((doEncrypt || doHideFile || doHideDir) && (doDecrypt || doUnhideFile || doUnhideDir)) {
+            std::cerr << "Cannot mix -encrypt or -hide with -decrypt or -unhide\n";
+            parser.optionErrCnt++;
+        }
+
+        // File content and file name are changed together, directory names in a second pass.
+        std::vector<Command*> actions;
+        if (doEncrypt) {
+            encryptFile.hideNames = doHideFile;
+            actions.push_back(&encryptFile);
+        } else if (doDecrypt) {
+            decryptFile.hideNames = doUnhideFile;
+            actions.push_back(&decryptFile);
+        } else if (doHideFile) {
+            actions.push_back(&hideFile);
+        } else if (doUnhideFile) {
+            actions.push_back(&unhideFile);
+        }
+        if (doHideDir) {
+            actions.push_back(&hideDir);
+        } else if (doUnhideDir) {
+            actions.push_back(&unhideDir);
+        }
+        for (Command* action : actions)
+            action->share(doNothing);
+        if (actions.empty())
+            actions.push_back(&doNothing);
+
+        if (! doNothing.begin(fileDirList)) {
+            // No files or directories
+        } else if (parser.patternErrCnt == 0 && parser.optionErrCnt == 0) {
             time_t startT;
             lstring outTmStr;
             std::cerr << Colors::colorize("\n_G_ +Start ") << ParseUtil::fmtDateTime(outTmStr, startT) << Colors::colorize("_X_\n");
 
-            if (parser.patternErrCnt == 0 && parser.optionErrCnt == 0 && fileDirList.size() != 0)  {
-                if (fileDirList.size() == 1 && fileDirList[0] == "-") {
-                    lstring filePath;
-                    while (std::getline(std::cin, filePath)) {
-                        size_t filesChecked = InspectFiles(*commandPtr, filePath, 0);
+            if (fileDirList.size() == 1 && fileDirList[0] == "-") {
+                fileDirList.clear();
+                lstring filePath;
+                while (std::getline(std::cin, filePath))
+                    fileDirList.push_back(filePath);
+            }
+
+            // First pass renames files, so get list for directory pass before starting.
+            StringList dirList;
+            for (const lstring& filePath : fileDirList) {
+                struct stat info;
+                if (stat(filePath, &info) != 0 || ! S_ISREG(info.st_mode))
+                    dirList.push_back(filePath);
+            }
+
+            for (Command* action : actions) {
+                bool dirPass = (action == &hideDir || action == &unhideDir);
+                StringList& pathList = dirPass ? dirList : fileDirList;
+                if (action->begin(pathList)) {
+                    for (lstring& filePath : pathList)  {
+                        size_t filesChecked = InspectFiles(*action, filePath, 0);
                         std::cerr << "\n  Files Checked=" << filesChecked << std::endl;
                     }
-                } else {
-                    for (lstring& filePath : fileDirList)  {
-                        size_t filesChecked = InspectFiles(*commandPtr, filePath, 0);
-                        std::cerr << "\n  Files Checked=" << filesChecked << std::endl;
-                    }
+                    action->end();      // waits for threads
                 }
             }
 
-            commandPtr->end();
             time_t endT;
             ParseUtil::fmtDateTime(outTmStr, endT);
             std::cerr << Colors::colorize("_G_ +End ")
