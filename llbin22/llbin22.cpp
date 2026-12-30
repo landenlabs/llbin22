@@ -145,17 +145,35 @@ void showHelp(char* name) {
         "   -_y_norun \n"
         "\n"
         " Optional:\n"
-        // Not implemented yet.
-        //     "   -_y_key=<crypt_key>       ; Use with -_y_encrypt, -_y_decrypt \n"
-        "   -_y_ext=<extension>       ; Use with -_y_encrypt to set file extension \n"
+        "   -_y_key=<crypt_key>       ; Use with -_y_encrypt, -_y_decrypt, any text \n"
+        "                         ;  Decrypt needs same key, a wrong key is NOT detected \n"
+        "                         ;  With hide/unhide key must be a number \n"
+        "   -_y_ext=<extension>       ; Use with -_y_encrypt, -_y_decrypt to replace .b22 \n"
+        "                         ;  Decrypt needs same extension \n"
         "\n"
         " Example: \n"
         "   llbin22 -_y_inc=a*.png -_y_inc=*.jpg -_y_ex=foo.jpg -_y_key=123456 -_y_encrypt dir1/subdir dir2 \n"
         "   llbin22 -_y_inc=a*.aax -_y_inc=b*.aax -_y_ex=foo.* -_y_encrypt dir1/subdir dir2/subdir dir3/subdir \n"
+        "   llbin22 -_y_key=secret -_y_ext=.xyz -_y_encrypt dir1 \n"
+        "   llbin22 -_y_key=secret -_y_ext=.xyz -_y_decrypt dir1 \n"
         "   llbin22 -_y_inc=*b22 -_y_decryp dir1/subdir dir2/subdir dir3/subdir \n"
         "\n"
         "\n";
     std::cerr << Colors::colorize("\n_W_") << name << Colors::colorize(helpMsg);
+}
+
+//-------------------------------------------------------------------------------------------------
+// Normalize encrypted file extension, leading dot is optional. Return false if not usable.
+static bool setExtension(lstring& extension, const lstring& value) {
+    lstring ext = value;
+    if (! ext.empty() && ext[0] == '.')
+        ext.erase(0, 1);
+    // Must be a single extension, decrypt removes only the last one.
+    if (ext.empty() || ext.find_first_of("./\\:*?\"<>| ") != std::string::npos)
+        return false;
+    extension = ".";
+    extension += ext;
+    return true;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -205,8 +223,12 @@ int main(int argc, char* argv[]) {
                         }
                         break;
                     case 'e':   // -excludeFile=<patFile>
-                        if (parser.validOption("extension", cmdName, false))  {
-                            commandPtr->extension = value;
+                        // Require "ext", shorter -e= and -ex= are excludeFile
+                        if (strlen(cmdName) >= 3 && parser.validOption("extension", cmdName, false))  {
+                            if (! setExtension(commandPtr->extension, value)) {
+                                std::cerr << "Invalid extension '" << value << "', use a single extension such as -ext=.b22\n";
+                                parser.optionErrCnt++;
+                            }
                         }  else  {
                             parser.validPattern(commandPtr->excludeFilePatList, value, "excludeFile", cmdName);
                         }
@@ -220,8 +242,12 @@ int main(int argc, char* argv[]) {
                     case 'I':   // -IncludeDir=<patPath>
                         parser.validPattern(commandPtr->includePathPatList, value, "includeDir", cmdName);
                         break;
-                    case 'k':   // decrypt key
+                    case 'k':   // encrypt/decrypt or hide/unhide key
                         if (parser.validOption("key", cmdName))  {
+                            if (value.empty()) {
+                                std::cerr << "Empty -key= not allowed\n";
+                                parser.optionErrCnt++;
+                            }
                             commandPtr->keyStr = value;
                         }
                         break;

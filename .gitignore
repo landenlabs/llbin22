@@ -3,6 +3,7 @@ git-notes.txt
 
 # Mac exclude
 .DS_Store
+/test-run
 /DerivedData
 /*/project.xcworkspace/
 /*/xcuserdata/

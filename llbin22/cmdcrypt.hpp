@@ -36,6 +36,7 @@
 #include "commands.hpp"
 
 #include <set>
+#include <cstdint>
 
 // Optional to enabled threaded encrypt/decriptions
 #include "threadjob.hpp"
@@ -50,6 +51,15 @@
 class CmdCryptBase : public Command {
 protected:
     bool isEncrypt;
+    bool hasKey = false;
+    uint64_t keySeed = 0;   // hash of keyStr, set in begin()
+
+    // XOR block with the fixed masks and, if -key was given, a key derived stream.
+    // XOR is its own inverse, so this both encrypts and decrypts.
+    void maskBlock(Byte* block, size_t gotLen, size_t fileOffset, uint64_t fileSeed) const;
+
+    // Vary key stream by file size, which is the same before and after encryption.
+    uint64_t getFileSeed(size_t fileLen) const;
 
 public:
     CmdCryptBase(const char* name) : Command(name) {}

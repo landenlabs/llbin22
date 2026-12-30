@@ -54,7 +54,7 @@ static std::map< lstring, lstring> EXT_ABBR;
 static std::map< lstring, lstring> ABBR_EXT;
 static const char* STD_EXT[] = {
     "png", "jpeg", "jpg", "gif", "webp", "swf", "svg",
-    "mp4", "avi", "flv", "wmv", "webm", "wav",
+    "mp4", "avi", "flv", "wmv", "webm", "wav", "mkv",
     "txt", "htm", "html", "url",
     "zip", "rar", "pdf",
     "csv", "xlsx", "xls", "doc", "docx",
@@ -88,7 +88,37 @@ static size_t isWriteableFile(const struct stat& info) {
 
 
 //-------------------------------------------------------------------------------------------------
+// FNV-1a 64bit hash. Do not change, existing files encrypted with -key depend on it.
+static uint64_t hashKey(const lstring& key) {
+    uint64_t hash = 0xcbf29ce484222325ULL;
+    for (size_t idx = 0; idx < key.length(); idx++) {
+        hash ^= (unsigned char)key[idx];
+        hash *= 0x100000001b3ULL;
+    }
+    return hash;
+}
+
+//-------------------------------------------------------------------------------------------------
+// Return pseudo random word at position in key stream (splitmix64).
+// Do not change, existing files encrypted with -key depend on it.
+static uint64_t keyStreamWord(uint64_t seed, uint64_t wordIdx) {
+    uint64_t z = seed + (wordIdx + 1) * 0x9e3779b97f4a7c15ULL;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+//-------------------------------------------------------------------------------------------------
+static bool endsWith(const lstring& str, const lstring& suffix) {
+    return str.length() >= suffix.length()
+        && str.compare(str.length() - suffix.length(), suffix.length(), suffix) == 0;
+}
+
+//-------------------------------------------------------------------------------------------------
 bool CmdCryptBase::begin(StringList& fileDirList) {
+
+    hasKey = ! keyStr.empty();
+    keySeed = hashKey(keyStr);
 
     for (auto ext : FULL_EXT) {
         EXT_FULL_SET.insert(ext);
@@ -148,7 +178,7 @@ size_t CmdCryptBase::add(lstring& fullname, DIR_TYPES dtype) {
             std::cout << fullname.c_str() << std::endl;
 
         struct stat info;
-        if ((fullname.find(extension) == std::string::npos) == isEncrypt
+        if (endsWith(name, extension) != isEncrypt
         && stat(fullname, &info) == 0) {
 
             if (isWriteableFile(info)) {
@@ -207,7 +237,13 @@ const size_t MASK1_END = 256;
 
 
 //-------------------------------------------------------------------------------------------------
-static void  maskBlock(Byte* block, size_t gotLen) {
+// Do not change, existing files encrypted with -key depend on it.
+uint64_t CmdCryptBase::getFileSeed(size_t fileLen) const {
+    return keyStreamWord(keySeed, (uint64_t)fileLen);
+}
+
+//-------------------------------------------------------------------------------------------------
+void CmdCryptBase::maskBlock(Byte* block, size_t gotLen, size_t fileOffset, uint64_t fileSeed) const {
     // Cannot get xcode to build with Byte typedef'd to unsigned char
     unsigned char* ublock = (unsigned char*)block;
     unsigned idx = 0;
@@ -216,6 +252,14 @@ static void  maskBlock(Byte* block, size_t gotLen) {
     }
     while (idx < gotLen) {
         ublock[idx++] ^= MASK2;
+    }
+
+    // Without a key the output is unchanged from versions which ignored -key.
+    if (hasKey) {
+        for (idx = 0; idx < gotLen; idx++) {
+            uint64_t pos = (uint64_t)fileOffset + idx;
+            ublock[idx] ^= (unsigned char)(keyStreamWord(fileSeed, pos / 8) >> ((pos % 8) * 8));
+        }
     }
 }
 
@@ -226,6 +270,7 @@ void CmdDecrypt::doJob(const lstring& fullname, bool allOfFile)  {
     lstring newname;
     if (makeDecryptName(newname, fullname)) {
         size_t fileLen = DirUtil::fileLength(fullname);
+        const uint64_t fileSeed = getFileSeed(fileLen);
         std::basic_fstream<Byte> fileStream(fullname, ios::out | ios::in | ios::binary);
 
         size_t offset = 0;
@@ -234,7 +279,7 @@ void CmdDecrypt::doJob(const lstring& fullname, bool allOfFile)  {
             fileStream.seekg(offset);
             gotLen = fileStream.read(block, BLOCK_SIZE).gcount();
             if (gotLen > 0 && gotLen <= BLOCK_SIZE) {
-                maskBlock(block, gotLen);
+                maskBlock(block, gotLen, offset, fileSeed);
                 fileStream.clear();
                 fileStream.seekp(offset);
                 if (! dryRun) {
@@ -266,6 +311,7 @@ bool CmdDecrypt::end() {
 bool CmdDecrypt::allOfFile(const lstring& name) {
     lstring extn,  name2;
     DirUtil::getExt(extn, DirUtil::removeExtn(name2, name));    // remove b22 ext first
+    extn = extn.toLower();      // must match makeDecryptName
     // std::cerr << "extn=" << extn << "\n";
     // for (lstring const& ext : DEC_FULL_SET) std::cerr << ext << ' ';
     // std::cerr << std::endl;
@@ -282,6 +328,7 @@ void CmdEncrypt::doJob(const lstring& fullname, bool allOfFile)  {
     if (makeEncryptName(extension, newname, fullname)) {
         if (! dryRun) {
             size_t fileLen = DirUtil::fileLength(fullname);
+            const uint64_t fileSeed = getFileSeed(fileLen);
             std::basic_fstream<Byte> fileStream(fullname, ios::out | ios::in | ios::binary);
 
             size_t offset = 0;
@@ -295,7 +342,7 @@ void CmdEncrypt::doJob(const lstring& fullname, bool allOfFile)  {
                     break;
                 }
                 if (gotLen > 0 && gotLen <= BLOCK_SIZE) {
-                    maskBlock(block, gotLen);
+                    maskBlock(block, gotLen, offset, fileSeed);
                     fileStream.clear();
                     fileStream.seekp(offset);
                     fileStream.write(block, gotLen);
@@ -340,5 +387,7 @@ bool CmdEncrypt::end() {
 
 bool CmdEncrypt::allOfFile(const lstring& name) {
     lstring extn;
-    return EXT_FULL_SET.find(DirUtil::getExt(extn, name)) != EXT_FULL_SET.end();
+    DirUtil::getExt(extn, name);
+    extn = extn.toLower();      // must match makeEncryptName, else decrypt damages FOO.TXT
+    return EXT_FULL_SET.find(extn) != EXT_FULL_SET.end();
 }
