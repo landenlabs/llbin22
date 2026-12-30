@@ -52,10 +52,11 @@ Use: llbin22 [options] directories...   or  files
    -encrypt                   ; Encrypt and rename file foo.ext to foo-e.b22
    -decrypt                   ; Decrypt and rename file foo-e.b22 foo.ext
 
+   -hide  or -hideFile        ; Hide (obfuscate) file names
+   -unhide or -unhideFile     ; Reverse obfuscated file names
    -hideDir                   ; Hide (obfuscate) directory names
    -unhideDir                 ; Reverse obfuscated directory names
-   -hideFile                  ; Hide (obfuscate) file names
-   -unhideFile                ; Reverse obfuscated file names
+      Use -hide with -encrypt, or -unhide with -decrypt, to do both
 
    -includeFile=&lt;filePattern> ; Include files by regex match
    -excludeFile=&lt;filePattern> ; Exclude files by regex match
@@ -65,15 +66,17 @@ Use: llbin22 [options] directories...   or  files
    -norun
 
  Optional:
-   -key=&lt;crypt_key>       ; Use with -encrypt, -decrypt, any text
-                         ;  Decrypt needs same key, a wrong key is NOT detected
-                         ;  With hide/unhide key must be a number
+   -key=&lt;crypt_key>       ; Any text, for encrypt, decrypt, hide and unhide
+                         ;  Decrypt and unhide need same key
+                         ;  Wrong key is only detected if name is hidden
    -ext=&lt;extension>       ; Use with -encrypt, -decrypt to replace .b22
                          ;  Decrypt needs same extension
 
  Example:
    llbin22 -inc=a*.png -inc=*.jpg -ex=foo.jpg -key=123456 -encrypt dir1/subdir dir2
    llbin22 -inc=a*.aax -inc=b*.aax -ex=foo.* -encrypt dir1/subdir dir2/subdir dir3/subdir
+   llbin22 -key='hello World' -encrypt -hide *.mp4
+   llbin22 -key='hello World' -decrypt -unhide *.b22
    llbin22 -key=secret -ext=.xyz -encrypt dir1
    llbin22 -key=secret -ext=.xyz -decrypt dir1
    llbin22 -inc=*b22 -decryp dir1/subdir dir2/subdir dir3/subdir

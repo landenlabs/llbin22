@@ -38,6 +38,7 @@
 #include <string>
 #include <vector>
 #include <regex>
+#include <cstdint>
 
 typedef std::vector<std::regex> PatternList;
 
@@ -47,4 +48,9 @@ const std::string quote(const std::string& str);
 std::string GetErrorMsg(unsigned int error);
 const char* RunExtension(std::string& exeName);
 bool RunCommand(const char* command, unsigned int* pExitCode, int waitMsec);
+
+// Convert key text to 64bit seed.
+uint64_t hashKey(const std::string& key);
+// Pseudo random word at position in key stream.
+uint64_t keyStreamWord(uint64_t seed, uint64_t wordIdx);
 }

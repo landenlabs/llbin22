@@ -170,6 +170,95 @@ else
     @ failCnt++
 endif
 
+echo "--- Hide and unhide names with a text key"
+# Each test:  options to apply : options to reverse : should the files be restored
+set key="-key=hello World"
+set num=0
+foreach item ( -hide:-unhide:0 \
+        -encrypt,-hide:-decrypt,-unhide:0 \
+        -hide,-encrypt:-unhide,-decrypt:0 \
+        -encrypt,-hide,-ext=.xyz:-decrypt,-unhide,-ext=.xyz:0 \
+        -encrypt,-hide:-decrypt:1 \
+        -encrypt,-hide:-decrypt,-unhide,-key=wrong:1 \
+        -hide:-unhide,-key=wrong:1 )
+    set part=( `echo $item | tr ':' ' '` )
+    @ num++
+    set dir=hide$num
+    mkdir $dir
+    cp $org/test.* $dir/
+    "$llbin22" "$key" `echo $part[1] | tr ',' ' '` $dir/test.* >>& $log
+    set hid=`ls $dir | grep -c '^#_'`
+    set plain=`ls $dir | grep -c test`
+    ls $dir > $dir.before
+    "$llbin22" "$key" `echo $part[2] | tr ',' ' '` $dir >>& $log
+    ls $dir > $dir.after
+    if ($part[3] == 0) then
+        diff -r $org $dir | grep -v "^Only in ${org}: " > $dir.diff
+        set cnt=`ls $dir/test.* | wc -l`
+        test ! -s $dir.diff -a $cnt -eq $#orgFiles
+    else
+        cmp -s $dir.before $dir.after
+    endif
+    set result=$status
+    if ($hid == $#orgFiles && $plain == 0 && $result == 0) then
+        echo "  pass  $part[1] then $part[2]"
+    else
+        echo "  FAIL  $part[1] then $part[2], hidden=$hid plain=$plain result=$result"
+        @ failCnt++
+    endif
+end
+
+echo "--- Hide in separate steps, and directories"
+mkdir steps1 steps2 tree
+cp $org/test.* steps1/
+cp $org/test.* steps2/
+cp -R $org/dir1 tree/
+"$llbin22" "$key" -encrypt steps1 >>& $log
+"$llbin22" "$key" -hide steps1 >>& $log
+"$llbin22" "$key" -decrypt -unhide steps1 >>& $log
+"$llbin22" "$key" -hide steps2 >>& $log
+"$llbin22" "$key" -encrypt steps2 >>& $log
+"$llbin22" "$key" -decrypt -unhide steps2 >>& $log
+"$llbin22" "$key" -encrypt -hide -hideDir tree >>& $log
+set plain=`find tree | grep -c -e dir1 -e sub -e file`
+"$llbin22" "$key" -decrypt -unhide -unhideDir tree >>& $log
+foreach dir ( steps1 steps2 )
+    set bad=0
+    foreach foo ( $orgFiles )
+        cmp -s $foo $dir/$foo:t
+        if ($status != 0) @ bad++
+    end
+    if ($bad == 0) then
+        echo "  pass  $dir"
+    else
+        echo "  FAIL  $dir, $bad files not restored"
+        @ failCnt++
+    endif
+end
+diff -r $org/dir1 tree/dir1 >& tree.diff
+if ($status == 0 && $plain == 0) then
+    echo "  pass  directories"
+else
+    echo "  FAIL  directories, $plain names not hidden, see tree.diff"
+    @ failCnt++
+endif
+
+echo "--- Mixed actions and existing files are refused"
+mkdir mixed exists
+cp $org/test.png mixed/
+"$llbin22" -encrypt -unhide mixed >>& $log
+"$llbin22" -encrypt -decrypt mixed >>& $log
+cp $org/test.png exists/
+cp $org/test.jpg exists/test.gpo.b22
+"$llbin22" -encrypt exists >>& $log
+cmp -s $org/test.png mixed/test.png && cmp -s $org/test.png exists/test.png && cmp -s $org/test.jpg exists/test.gpo.b22
+if ($status == 0) then
+    echo "  pass  refused"
+else
+    echo "  FAIL  refused"
+    @ failCnt++
+endif
+
 echo "--- Short -ex= is excludeFile, not extension"
 mkdir exclude
 cp $org/test.png $org/test.jpg exclude/

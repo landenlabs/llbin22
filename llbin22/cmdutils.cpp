@@ -51,6 +51,27 @@
 namespace CmdUtils {
 
 //-------------------------------------------------------------------------------------------------
+// FNV-1a 64bit hash. Do not change, existing files encrypted with -key depend on it.
+uint64_t hashKey(const std::string& key) {
+    uint64_t hash = 0xcbf29ce484222325ULL;
+    for (size_t idx = 0; idx < key.length(); idx++) {
+        hash ^= (unsigned char)key[idx];
+        hash *= 0x100000001b3ULL;
+    }
+    return hash;
+}
+
+//-------------------------------------------------------------------------------------------------
+// Return pseudo random word at position in key stream (splitmix64).
+// Do not change, existing files encrypted with -key depend on it.
+uint64_t keyStreamWord(uint64_t seed, uint64_t wordIdx) {
+    uint64_t z = seed + (wordIdx + 1) * 0x9e3779b97f4a7c15ULL;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+//-------------------------------------------------------------------------------------------------
 const string Q2 = "\"";
 const string quote(const string& str) {
     return (str.find(" ") == string::npos) ? str : (Q2 + str + Q2);

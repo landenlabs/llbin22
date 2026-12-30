@@ -34,9 +34,11 @@
 
 #include "ll_stdhdr.hpp"
 #include "commands.hpp"
+#include "cmdhide.hpp"
 
 #include <set>
 #include <cstdint>
+#include <mutex>
 
 // Optional to enabled threaded encrypt/decriptions
 #include "threadjob.hpp"
@@ -53,6 +55,8 @@ protected:
     bool isEncrypt;
     bool hasKey = false;
     uint64_t keySeed = 0;   // hash of keyStr, set in begin()
+    NameCipher nameCipher;
+    std::mutex lock;        // jobs run in threads
 
     // XOR block with the fixed masks and, if -key was given, a key derived stream.
     // XOR is its own inverse, so this both encrypts and decrypts.
@@ -61,36 +65,43 @@ protected:
     // Vary key stream by file size, which is the same before and after encryption.
     uint64_t getFileSeed(size_t fileLen) const;
 
+    bool cryptData(const lstring& fullname, bool doAll) const;
+    void failed(const lstring& fullname, const char* why);
+
+    // Get new name and what to do with the data, return false if file should be left alone.
+    virtual bool makeNewName(const lstring& fullname, const lstring& name, lstring& newName, bool& doCrypt, bool& doAll) = 0;
+    virtual bool allOfFile(const lstring& name) = 0;
+
 public:
-    CmdCryptBase(const char* name) : Command(name) {}
-    CmdCryptBase(const string& name) : Command(name) {}
+    bool hideNames = false;     // also hide (encrypt) or unhide (decrypt) file names
+
+    CmdCryptBase(const char* name, bool _isEncrypt) : Command(name), isEncrypt(_isEncrypt) {}
 
     virtual bool begin(StringList& fileDirList);
     virtual size_t add( lstring& file, DIR_TYPES dtype);
-    virtual bool allOfFile(const lstring& extn) = 0;
+    virtual void doJob(const lstring& fullname, bool allOfFile);
+    virtual bool end();
 };
 
 
 class CmdDecrypt : public CmdCryptBase {
-public:
-    CmdDecrypt() : CmdCryptBase("decrypt")  { isEncrypt = false; }
+protected:
+    virtual bool makeNewName(const lstring& fullname, const lstring& name, lstring& newName, bool& doCrypt, bool& doAll);
+    virtual bool allOfFile(const lstring& name);
 
-    // virtual size_t add( lstring& file, DIR_TYPES dtype);
-    virtual bool end();
-    virtual bool allOfFile(const lstring& extn);
-    void doJob(const lstring& fullname, bool fullFile);
+public:
+    CmdDecrypt() : CmdCryptBase("decrypt", false)  { }
 };
 
 
 class CmdEncrypt : public CmdCryptBase {
     std::map<std::string, unsigned int> ignoredExtn;
 
+protected:
+    virtual bool makeNewName(const lstring& fullname, const lstring& name, lstring& newName, bool& doCrypt, bool& doAll);
+    virtual bool allOfFile(const lstring& name);
+
 public:
-    CmdEncrypt() : CmdCryptBase("encrypt") { isEncrypt = true; }
-
-    // virtual size_t add( lstring& file, DIR_TYPES dtype);
+    CmdEncrypt() : CmdCryptBase("encrypt", true) { }
     virtual bool end();
-    virtual bool allOfFile(const lstring& extn);
-    void doJob(const lstring& fullname, bool fullFile);
 };
-

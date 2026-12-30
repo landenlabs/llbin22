@@ -34,55 +34,48 @@
 #include "ll_stdhdr.hpp"
 #include "commands.hpp"
 
-typedef unsigned short ushort;
+#include <cstdint>
 
+// Scramble names using key text. Hidden name is:
+//    #_<scrambled name><3 check characters>.<original extension>
+// The check characters are used to vary the scramble and to detect a wrong key.
+class NameCipher {
+    uint64_t seed = 0;
+
+    lstring makeCheck(const lstring& stem) const;
+    lstring shiftChars(const lstring& stem, const lstring& check, bool hideIt) const;
+
+public:
+    void setKey(const lstring& key);
+
+    // Names only, without directory.
+    lstring hide(const lstring& name) const;
+    bool unhide(const lstring& name, lstring& outName) const;   // false if not hidden with this key
+
+    static bool isHidden(const lstring& name);
+};
+
+
+// Hide or unhide file or directory names.
 class CmdHideBase : public Command {
-public:
-    DIR_TYPES dtype; //   IS_DIR_END
-    const char* validChars;
-    ushort vLen;
-    ushort key;
-    ushort start;
-
-protected:
-    static const int CHR_MAP_SIZE = 256;
-    char  encMap[CHR_MAP_SIZE];
-    char  decMap[CHR_MAP_SIZE];
-
-    bool buildMap();
-    void decChar(const lstring& inStr, lstring& outStr);
+    DIR_TYPES dtype;    // IS_FILE or IS_DIR_END
+    bool hideIt;
+    NameCipher nameCipher;
 
 public:
-    CmdHideBase(const char* name, DIR_TYPES _dtype) : Command(name), dtype(_dtype), key(11), start(0) {}
+    CmdHideBase(const char* name, DIR_TYPES _dtype, bool _hideIt) : Command(name), dtype(_dtype), hideIt(_hideIt) {}
 
-    virtual  bool begin(StringList& fileDirList) = 0;
-    virtual size_t add( lstring& file, DIR_TYPES dtype) = 0;
-    virtual bool end() { return true; }
+    virtual bool begin(StringList& fileDirList);
+    virtual size_t add( lstring& file, DIR_TYPES dtype);
 };
 
-
-// Hide directory names by obfuscating.
 class CmdHide : public CmdHideBase {
-
 public:
-    CmdHide(DIR_TYPES dtype = IS_DIR_END) : CmdHideBase("hide", dtype) {}
-    virtual  bool begin(StringList& fileDirList);
-    virtual size_t add( lstring& file, DIR_TYPES dtype);
-
-    bool makeHideName(const struct stat& info, const lstring& oldPath, lstring& newPath);
-    void encChar(const lstring& inStr, lstring& outStr);
+    CmdHide(DIR_TYPES dtype = IS_DIR_END) : CmdHideBase("hide", dtype, true) {}
 };
 
-
-// Reverse CmdHide obfuscation.
+// Reverse CmdHide.
 class CmdUnhide : public CmdHideBase {
-
 public:
-    CmdUnhide(DIR_TYPES dtype = IS_DIR_END) : CmdHideBase("unhide", dtype) {}
-    virtual  bool begin(StringList& fileDirList);
-    virtual size_t add( lstring& file, DIR_TYPES dtype);
-
-
-    bool makeUnHideName(const struct stat& info, const lstring& oldPath, lstring& newPath);
-
+    CmdUnhide(DIR_TYPES dtype = IS_DIR_END) : CmdHideBase("unhide", dtype, false) {}
 };

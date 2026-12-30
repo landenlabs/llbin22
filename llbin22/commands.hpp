@@ -103,6 +103,8 @@ public:
     Command& share(const Command& other) {
         includeFilePatList = other.includeFilePatList;
         excludeFilePatList = other.excludeFilePatList;
+        includePathPatList = other.includePathPatList;
+        excludePathPatList = other.excludePathPatList;
         keyStr = other.keyStr;
         extension = other.extension;
 

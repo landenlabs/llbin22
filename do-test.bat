@@ -94,6 +94,25 @@ call :sameFile "%org%\test.csh" size\a.csh
 call :sameFile sizeb.org size\b.csh
 call :report size
 
+echo --- Encrypt and hide together with a text key
+for %%d in (hide hidewrong) do (
+  mkdir %%d
+  copy /y "%org%\test.*" %%d > nul
+  "%llbin22%" "-key=hello World" -encrypt -hide %%d >> log.txt 2>&1
+)
+set bad=0
+if exist hide\test.* set bad=1
+if not exist hide\#_*.b22 set bad=1
+call :report hidden
+"%llbin22%" "-key=hello World" -decrypt -unhide hide >> log.txt 2>&1
+call :same hide
+dir /b hidewrong > before.txt
+"%llbin22%" -key=wrong -decrypt -unhide hidewrong >> log.txt 2>&1
+dir /b hidewrong > after.txt
+set bad=0
+call :sameFile before.txt after.txt
+call :report wrong key refused
+
 echo --- Uppercase extension is restored
 mkdir upper
 copy /y "%org%\test.csh" upper\BIG.CSH > nul
